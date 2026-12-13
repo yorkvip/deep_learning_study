@@ -1,0 +1,10 @@
+数据目录: D:\python\深度学习！\跨学科大作业\data\kagglehub\datasets\iarunava\cell-images-for-detecting-malaria\versions\1\cell_images\cell_images
+类别: ['Parasitized', 'Uninfected'], 总数: 27558
+划分: train=22046, val=2754, test=2758
+epoch 1/3 | train_loss 0.1270 acc 0.9527 | val_loss 0.0979 acc 0.9666 | 106s
+epoch 2/3 | train_loss 0.0882 acc 0.9686 | val_loss 0.0866 acc 0.9673 | 89s
+epoch 3/3 | train_loss 0.0697 acc 0.9753 | val_loss 0.0927 acc 0.9659 | 84s
+
+测试集准确率: 0.9728 | 错分样本: 75 张
+产出目录: D:\python\深度学习！\跨学科大作业\outputs\s3_baseline
+S3_TRAIN_DONE
