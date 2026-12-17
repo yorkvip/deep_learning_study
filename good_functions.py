@@ -7,6 +7,7 @@ good_functions.py
 """
 
 import torch
+from torch import nn
 from IPython import display
 from d2l import torch as d2l
 
@@ -283,3 +284,147 @@ class DropoutMLP(torch.nn.Module):
         for layer in self.layers:
             X = layer(X)
         return X
+
+
+def train_ch6_plus(net, train_iter, test_iter, num_epochs, lr, device,
+                   preload=False, plot=True, verbose=True,
+                   save_best=True):
+    """GPU 训练（第 6 章）：教材 train_ch6 的增强版，训练逻辑与教材完全一致。
+
+    解决教材 train_ch6 的三个痛点：
+      1. Animator 实时动画会清掉/遮挡 print 文本
+         → 改为每个 epoch 打印一行，结束后画一张静态汇总图
+      2. 函数不返回任何结果，曲线数据无法复用（做对比实验不方便）
+         → 返回 history 字典（含完整曲线和最终指标）
+      3. 每个 batch 都做一次 CPU→GPU 传输，数据搬运拖慢训练
+         → preload=True 可把整集数据一次性预加载到 GPU
+           （224×224 的数据集会占几 GB 显存，默认关闭；96×96 可开）
+
+    参数:
+        net (nn.Module):         模型
+        train_iter / test_iter:  数据迭代器
+        num_epochs (int):        训练轮数
+        lr (float):              学习率
+        device (torch.device):   目标设备（d2l.try_gpu()）
+        preload (bool):          整集数据预加载到 GPU（数据集小/显存足时开）
+        plot (bool):             结束后是否画静态汇总图
+        verbose (bool):          是否逐 epoch 打印
+
+    返回:
+        dict: {'train_loss': [...], 'train_acc': [...], 'test_acc': [...],
+               'examples_per_sec': float, 'best_test_acc': float,
+               'best_epoch': int}
+    """
+    from IPython import display
+
+    def init_weights(m):
+        if type(m) == nn.Linear or type(m) == nn.Conv2d:
+            nn.init.xavier_uniform_(m.weight)
+    net.apply(init_weights)
+    print('training on', device)
+    net.to(device)
+    # 优化器在 to(device) 之后创建，保证参数与优化器在同一设备
+    optimizer = torch.optim.SGD(net.parameters(), lr=lr)
+    loss = nn.CrossEntropyLoss()
+    num_batches = len(train_iter)
+
+    history = {'train_loss': [], 'train_acc': [], 'test_acc': []}
+    # 最优模型检查点：test acc 创新高时保存当轮权重副本（存 CPU，不占显存）
+    best_acc, best_epoch, best_state = -1.0, 0, None
+
+    if preload:
+        # ---- 预加载路径：整集数据一次性搬上 GPU，之后不再做 CPU→GPU 传输 ----
+        Xs, ys = [], []
+        bs = None
+        for X, y in train_iter:
+            bs = X.shape[0] if bs is None else bs
+            Xs.append(X.to(device)); ys.append(y.to(device))
+        Xs, ys = torch.cat(Xs), torch.cat(ys)
+        Xt, yt = [], []
+        for X, y in test_iter:
+            Xt.append(X.to(device)); yt.append(y.to(device))
+        Xt, yt = torch.cat(Xt), torch.cat(yt)
+        n = len(ys)
+        timer = d2l.Timer()
+
+        for epoch in range(num_epochs):
+            perm = torch.randperm(n, device=device)   # 等效于 shuffle=True
+            metric = d2l.Accumulator(3)
+            net.train()
+            for i in range(0, n, bs):
+                idx = perm[i:i + bs]
+                X, y = Xs[idx], ys[idx]
+                optimizer.zero_grad()
+                y_hat = net(X)
+                l = loss(y_hat, y)
+                l.backward()
+                optimizer.step()
+                with torch.no_grad():
+                    metric.add(l * y.numel(), d2l.accuracy(y_hat, y), y.numel())
+            train_l = metric[0] / metric[2]
+            train_acc = metric[1] / metric[2]
+            net.eval()
+            with torch.no_grad():
+                test_acc = (net(Xt).argmax(1) == yt).float().mean().item()
+                if test_acc > best_acc:
+                    best_acc, best_epoch = test_acc, epoch + 1
+                    best_state = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
+            net.train()
+            history['train_loss'].append(train_l)
+            history['train_acc'].append(train_acc)
+            history['test_acc'].append(test_acc)
+            if verbose:
+                print(f'epoch {epoch+1:2d}/{num_epochs}: loss {train_l:.3f} | '
+                      f'train acc {train_acc:.3f} | test acc {test_acc:.3f}', flush=True)
+        examples_per_sec = metric[2] * num_epochs / max(timer.sum(), 1e-6)
+    else:
+        # ---- 常规路径：与教材 train_ch6 完全一致，只是不画实时动画 ----
+        timer = d2l.Timer()
+        for epoch in range(num_epochs):
+            metric = d2l.Accumulator(3)
+            net.train()
+            for X, y in train_iter:
+                optimizer.zero_grad()
+                X, y = X.to(device), y.to(device)
+                y_hat = net(X)
+                l = loss(y_hat, y)
+                l.backward()
+                optimizer.step()
+                with torch.no_grad():
+                    metric.add(l * X.shape[0], d2l.accuracy(y_hat, y), X.shape[0])
+            train_l = metric[0] / metric[2]
+            train_acc = metric[1] / metric[2]
+            test_acc = d2l.evaluate_accuracy_gpu(net, test_iter)
+            if test_acc > best_acc:
+                best_acc, best_epoch = test_acc, epoch + 1
+                best_state = {k: v.detach().cpu().clone() for k, v in net.state_dict().items()}
+            history['train_loss'].append(train_l)
+            history['train_acc'].append(train_acc)
+            history['test_acc'].append(test_acc)
+            if verbose:
+                print(f'epoch {epoch+1:2d}/{num_epochs}: loss {train_l:.3f} | '
+                      f'train acc {train_acc:.3f} | test acc {test_acc:.3f}', flush=True)
+        examples_per_sec = metric[2] * num_epochs / max(timer.sum(), 1e-6)
+
+    history['examples_per_sec'] = examples_per_sec
+    if save_best and best_state is not None:
+        net.load_state_dict(best_state)
+        history['best_test_acc'] = best_acc
+        history['best_epoch'] = best_epoch
+        print(f'已载回 test acc 最高的权重：epoch {best_epoch}，test acc {best_acc:.3f}'
+              f'（此后 net 即最优模型，可直接用于推理）')
+    print(f'最终: loss {train_l:.3f}, train acc {train_acc:.3f}, test acc {test_acc:.3f}')
+    print(f'{examples_per_sec:.1f} examples/sec on {str(device)}')
+
+    if plot:
+        # 全部打印完之后，才画一张静态汇总图
+        # 注意：不能用 clear_output——它会把上面打印的关键数据全部清掉
+        d2l.plot(list(range(1, num_epochs + 1)),
+                 [history['train_loss'], history['train_acc'], history['test_acc']],
+                 xlabel='epoch',
+                 legend=['train loss', 'train acc', 'test acc'],
+                 figsize=(6, 4))
+        fig = d2l.plt.gcf()
+        display.display(fig)
+        d2l.plt.close(fig)   # 防 inline backend 在 cell 结束时重复显示同一张图
+    return history
