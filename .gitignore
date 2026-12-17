@@ -7,3 +7,11 @@ venv/
 .workbuddy/
 .ipynb_checkpoints/
 data/
+mlp.params
+mydict
+Data.csv
+x-file
+x-files
+跨学科大作业/
+*.pth
+*.log
