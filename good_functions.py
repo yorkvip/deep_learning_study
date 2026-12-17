@@ -414,7 +414,9 @@ def train_ch6_plus(net, train_iter, test_iter, num_epochs, lr, device,
         print(f'已载回 test acc 最高的权重：epoch {best_epoch}，test acc {best_acc:.3f}'
               f'（此后 net 即最优模型，可直接用于推理）')
     print(f'最终: loss {train_l:.3f}, train acc {train_acc:.3f}, test acc {test_acc:.3f}')
-    print(f'{examples_per_sec:.1f} examples/sec on {str(device)}')
+    # 计时器精度保护：极小数据集跑得太快时测不出吞吐量，不显示荒谬数字
+    if timer.sum() > 0.01:
+        print(f'{examples_per_sec:.1f} examples/sec on {str(device)}')
 
     if plot:
         # 全部打印完之后，才画一张静态汇总图
